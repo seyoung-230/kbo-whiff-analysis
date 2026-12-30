@@ -1,0 +1,17 @@
+baseball-env/
+__pycache__/
+.quarto/
+.Rhistory
+
+# 데이터는 data.py로 내려받는다
+*.parquet
+
+# 렌더링 중간 파일
+*.quarto_ipynb
+report.typ
+report_files/
+
+# 초기 탐색용 (이전 기준이라 리포트와 숫자가 다름)
+check.py
+setup2.py
+hh_pitch_metrics.csv

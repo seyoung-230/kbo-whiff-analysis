@@ -1,0 +1,211 @@
+---
+title: "2026 한화 이글스 투수 구종 분석"
+subtitle: "KBO 투구 단위 트래킹 데이터로 본 헛스윙·존·무브먼트"
+date: 2026-12-29
+lang: ko
+format:
+  typst:
+    mainfont: "Malgun Gothic"
+    fontsize: 10pt
+    margin:
+      x: 1.8cm
+      y: 1.8cm
+execute:
+  echo: false
+  warning: false
+jupyter: python3
+---
+
+```{python}
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from IPython.display import Markdown
+from prep import load
+
+plt.rcParams["font.family"] = "Malgun Gothic"
+plt.rcParams["axes.unicode_minus"] = False
+
+MIN_SWINGS = 50
+d = load()
+d = d[d["season"] == 2026]
+hh = d[d["pitch_team"] == "HH"]
+
+def summarize(data, keys):
+    g = data.groupby(keys).agg(
+        투구수=("swing", "size"), 스윙=("swing", "sum"), 헛스윙=("whiff", "sum"),
+        csw=("csw", "sum"), zone=("in_zone", "mean"), chase=("chase", "sum"),
+        out=("out_zone", "sum"), 구속=("release_speed_kmh", "mean"),
+        가로=("hb", "mean"), 세로=("vb", "mean"))
+    g["Whiff%"] = g["헛스윙"] / g["스윙"] * 100
+    g["CSW%"] = g["csw"] / g["투구수"] * 100
+    g["Zone%"] = g["zone"] * 100
+    g["Chase%"] = g["chase"] / g["out"] * 100
+    return g
+
+def wilson(k, n, z=1.96):
+    p = k / n
+    mid = (p + z**2 / (2 * n)) / (1 + z**2 / n)
+    half = z * np.sqrt(p * (1 - p) / n + z**2 / (4 * n**2)) / (1 + z**2 / n)
+    return (mid - half) * 100, (mid + half) * 100
+
+def show(tab, widths, **kw):
+    # 구분선의 대시 수로 열 너비 비율을 정한다
+    lines = tab.to_markdown(index=False, floatfmt=".1f", **kw).split("\n")
+    lines[1] = "|" + "|".join("-" * w for w in widths) + "|"
+    return Markdown("\n".join(lines))
+
+league = summarize(d, "구종").sort_values("투구수", ascending=False)
+team = summarize(hh, "구종").reindex(league.index)
+pit = summarize(hh, ["pitcher_name", "구종"])
+pit = pit[pit["스윙"] >= MIN_SWINGS].copy()
+pit["리그"] = league.loc[pit.index.get_level_values("구종"), "Whiff%"].to_numpy()
+pit["차이"] = pit["Whiff%"] - pit["리그"]
+pit["하한"], pit["상한"] = wilson(pit["헛스윙"], pit["스윙"])
+pit = pit.sort_values("차이", ascending=False)
+```
+
+# 요약
+
+- **구종 단위로는 리그와 비슷하다.** 한화의 직구 Whiff%는 14.2%(리그 15.1%), 슬라이더는 32.1%(리그 29.9%)다.
+- **차이가 큰 것은 투심/싱커다.** Whiff% 9.2%(리그 12.2%), CSW% 21.9%(리그 27.2%)로 둘 다 낮다.
+- **평균보다 확실히 높은 조합이 있다.** 조동욱 슬라이더(44.4%, 리그 29.9%)와 정우주 직구(26.9%, 리그 15.1%)는 95% 신뢰구간 하한도 리그 평균보다 높다.
+- **모델:** 2026 평가에서 부스팅 AUC 0.778, 로지스틱 0.759. 헛스윙을 가르는 것은 구속·무브먼트보다 투구 위치였다.
+- **표본이 작은 값은 조심해야 한다.** 원종혁 슬라이더, 짐머맨 체인지업, 쿠싱 스위퍼는 50% 안팎이지만 스윙이 50–68개라 신뢰구간이 넓다.
+
+# 질문과 데이터
+
+- **질문:** 2026시즌 한화 투수의 어떤 구종이 리그 평균보다 헛스윙을 더 잘 만드는가?
+- **데이터:** [slothman3878/kbo_playbyplay](https://huggingface.co/datasets/slothman3878/kbo_playbyplay) (CC BY 4.0), 네이버 문자중계 기반 비공식 데이터
+- **범위:** `{python} f"2026 정규시즌 {d['game_pk'].nunique():,}경기, {len(d):,}구 (한화 투수 {len(hh):,}구)"`
+
+# 지표 정의
+
+| 지표 | 정의 |
+|---|---|
+| Whiff% | 헛스윙 / 스윙 (번트 시도 제외) |
+| CSW% | (루킹 스트라이크 + 헛스윙) / 투구수 |
+| Zone% | 존 안 투구 / 위치가 있는 투구 |
+| Chase% | 존 밖 스윙 / 존 밖 투구 |
+| 무브먼트 | 중력·항력을 뺀 가속도로 구한 변화량 (cm), 가로는 던지는 팔 쪽이 + |
+
+존은 좌우 ±0.89ft, 위아래는 타자별 존 경계에서 0.1ft씩 넓혀 잡았다. 루킹 스트라이크 판정이 실제로 내려진 위치를 확인해 정한 값이다.
+
+# 리그와 한화 비교
+
+각 칸은 **리그 / 한화** 순이다.
+
+```{python}
+cmp = pd.DataFrame({"구종": league.index})
+for col, label in [("구속", "구속"), ("Whiff%", "Whiff%"), ("CSW%", "CSW%"), ("Chase%", "Chase%")]:
+    cmp[label] = [f"{l:.1f} / {h:.1f}" for l, h in zip(league[col], team[col])]
+show(cmp, [14, 22, 20, 20, 20])
+```
+
+# 투수별 구종
+
+스윙 `{python} MIN_SWINGS`개 이상인 조합만 비교했다. 막대의 선은 95% 신뢰구간(Wilson), 검은 점은 같은 구종의 리그 평균이다.
+
+```{python}
+#| fig-cap: "한화 투수 × 구종 Whiff% (리그 평균 대비 차이가 큰 순)"
+top = pit.head(12).iloc[::-1]
+names = [f"{p} {k}" for p, k in top.index]
+y = np.arange(len(top))
+fig, ax = plt.subplots(figsize=(7, 4.6))
+ax.barh(y, top["Whiff%"], color="#f37321",
+        xerr=[top["Whiff%"] - top["하한"], top["상한"] - top["Whiff%"]],
+        error_kw={"lw": 1, "capsize": 2})
+ax.plot(top["리그"], y, "ko", ms=5)
+ax.set_yticks(y, names)
+ax.set_xlabel("Whiff%")
+ax.spines[["top", "right"]].set_visible(False)
+plt.tight_layout()
+plt.show()
+```
+
+```{python}
+t10 = pit.head(10).reset_index()
+show(t10[["pitcher_name", "구종", "투구수", "스윙", "구속", "Whiff%", "리그", "하한", "상한", "Chase%"]]
+     .rename(columns={"pitcher_name": "투수", "리그": "리그 Whiff%", "하한": "95% 하한", "상한": "95% 상한"}), [13, 14, 9, 7, 8, 9, 10, 9, 9, 9])
+```
+
+# 무브먼트
+
+```{python}
+#| fig-cap: "구종별 평균 무브먼트 (작은 점: 한화 투수별, 큰 X: 리그 평균)"
+fig, ax = plt.subplots(figsize=(6.5, 5))
+pm = summarize(hh, ["pitcher_name", "구종"])
+pm = pm[pm["투구수"] >= 100]
+colors = plt.cm.tab10.colors
+for i, k in enumerate(league.index):
+    s = pm[pm.index.get_level_values("구종") == k]
+    ax.scatter(s["가로"], s["세로"], s=18, color=colors[i], alpha=0.6, label=k)
+    ax.scatter(league.loc[k, "가로"], league.loc[k, "세로"], marker="X", s=130,
+               color=colors[i], edgecolor="black")
+ax.axhline(0, color="gray", lw=0.6)
+ax.axvline(0, color="gray", lw=0.6)
+ax.set_xlabel("가로 무브먼트 (cm, 팔 쪽 +)")
+ax.set_ylabel("세로 무브먼트 (cm, 위 +)")
+ax.legend(fontsize=8, ncol=2, frameon=False)
+plt.tight_layout()
+plt.show()
+```
+
+# 헛스윙 확률 모델
+
+스윙한 투구가 헛스윙이 될 확률을 2023–2025 시즌으로 학습하고 2026 시즌으로 평가했다. 부스팅 설정은 2025 시즌으로 골랐다.
+
+- **전체 모델:** 구속, 무브먼트, 릴리스 위치, 투타 좌우, 구종, 투구 위치, 볼카운트
+- **구위 모델:** 위치와 볼카운트를 뺀 것
+
+```{python}
+sc = pd.read_csv("model_output/scores.csv")
+sc["AUC"] = sc["AUC"].map("{:.3f}".format)
+sc["LogLoss"] = sc["LogLoss"].map("{:.3f}".format)
+sc["평균예측"] = (sc["평균예측"] * 100).map("{:.1f}%".format)
+show(sc[["모델", "AUC", "LogLoss", "평균예측"]], [34, 14, 14, 16], disable_numparse=True)
+```
+
+2026 실제 헛스윙 비율은 22.0%다. 전체 모델은 기준선보다 크게 낫지만, 구위 모델은 거의 차이가 없다. 성능 향상의 대부분은 투구 위치에서 나온다.
+
+```{python}
+#| fig-cap: "2026 시즌 calibration (예측 확률 10분위)"
+cal = pd.read_csv("model_output/calibration.csv")
+fig, ax = plt.subplots(figsize=(4.6, 3.6))
+for name, g in cal.groupby("model"):
+    ax.plot(g["pred"], g["actual"], marker="o", ms=4, label=name)
+ax.plot([0, 0.75], [0, 0.75], color="gray", ls="--", lw=0.8)
+ax.set_xlabel("예측 확률")
+ax.set_ylabel("실제 비율")
+ax.legend(frameon=False, fontsize=8)
+ax.spines[["top", "right"]].set_visible(False)
+plt.tight_layout()
+plt.show()
+```
+
+부스팅은 2026 시즌의 확률을 평균 1.5%p 높게 예측했다. 그래서 아래 비교에서는 평균이 2026 실제와 같아지도록 보정했다.
+
+## 한화 투수: 실제와 기대의 차이
+
+기대 Whiff%는 **전체 모델** 기준이다. 같은 위치와 카운트에 던진 비슷한 공과 비교한 값이며, 차이는 표본이 작을수록 0 쪽으로 당겨 추정(경험적 베이즈)했다.
+
+```{python}
+res = pd.read_csv("model_output/pitcher_residual.csv")
+h = res[(res["model"] == "full") & (res["pitch_team"] == "HH")].sort_values("축소차이", ascending=False)
+pick = pd.concat([h.head(6), h.tail(6)])
+tab = pd.DataFrame({"투수": pick["pitcher_name"], "구종": pick["구종"], "스윙": pick["스윙"],
+                    "실제": pick["실제"] * 100, "기대": pick["기대"] * 100,
+                    "차이": pick["차이"] * 100, "축소 차이": pick["축소차이"] * 100})
+show(tab, [14, 16, 9, 10, 10, 10, 12])
+```
+
+위 6개는 기대보다 헛스윙이 많았던 조합, 아래 6개는 적었던 조합이다(단위 %, 차이는 %p). 축소 후 차이는 대부분 ±5%p 안팎이라, 선수 평가의 결론이 아니라 영상과 코스를 다시 볼 후보로 읽어야 한다.
+
+# 한계와 다음 단계
+
+- 비공식 데이터이며 회전수와 릴리스 익스텐션이 없다.
+- 구종 분류는 중계 표기를 따른 것이라 투수 간 기준이 다를 수 있다.
+- 트래킹 값은 구장·시기별 오차가 있고 보정하지 않았다.
+- 앞의 지표는 상대 타자, 볼카운트, 구장 효과를 통제하지 않은 기술 통계다. 모델도 상대 타자와 구장은 반영하지 않았다.
+- 여러 조합 중 상위를 고르면 우연히 높은 값이 섞인다. 신뢰구간과 축소 추정을 함께 봐야 한다.
+- **다음 단계:** 타자 수준 반영, 직전 구종과의 조합(터널링·구속 차) 변수 추가.

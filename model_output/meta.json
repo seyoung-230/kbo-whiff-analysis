@@ -1,0 +1,18 @@
+{
+  "best_params": {
+    "learning_rate": 0.05,
+    "max_iter": 300,
+    "max_leaf_nodes": 31,
+    "min_samples_leaf": 200
+  },
+  "n_train": 296203,
+  "n_test": 99085,
+  "valid_logloss": [
+    0.43089,
+    0.43046,
+    0.43092,
+    0.43055,
+    0.43151,
+    0.43324
+  ]
+}
